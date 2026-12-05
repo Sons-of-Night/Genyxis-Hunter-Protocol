@@ -61,7 +61,7 @@ test('Timeline retains counts and deduplicates watch notifications after event d
   let time = 60_000 * 28_333_333;
   const socket = new FakeSocket();
   const radar = createRadar({
-    env:{HUNTER_RADAR_WATCH_ADDRESSES:A,HUNTER_RADAR_DENY_ADDRESSES:A},
+    env:{HUNTER_RADAR_WATCH_ADDRESSES:A+','+B,HUNTER_RADAR_DENY_ADDRESSES:A},
     webSocketFactory:()=>socket,
     fetchImpl:async()=>new Response(null,{status:503}),
     now:()=>time
@@ -89,7 +89,7 @@ test('Timeline retains counts and deduplicates watch notifications after event d
     assert.equal(state.events.length,100);
     assert.ok(!state.events.some(event=>event.signature===SIG));
     assert.equal(state.counters.observed,601);
-    assert.equal(state.counters.watchObserved,1);
+    assert.equal(state.counters.watchObserved,601);
     assert.equal(state.buckets.length,15);
     assert.equal(state.buckets.at(-1).observed,600);
     time += 14 * 60_000;
@@ -100,10 +100,10 @@ test('Timeline retains counts and deduplicates watch notifications after event d
     assert.deepEqual(radar.snapshot().buckets.at(-1),{minute:0,observed:1,failed:0,policy:1});
   } finally { radar.stop(); }
 });
-test('Real input pipeline deduplicates mainnet stream and targeted-watch events',async()=>{
+test('Input pipeline subscribes only to approved addresses and deduplicates overlapping watches',async()=>{
   const socket = new FakeSocket();
   const radar=createRadar({
-    env:{HUNTER_RADAR_RPC_HTTP:'https://api.mainnet.solana.com',HUNTER_RADAR_WATCH_ADDRESSES:A,HUNTER_RADAR_DENY_ADDRESSES:B},
+    env:{HUNTER_RADAR_RPC_HTTP:'https://api.mainnet.solana.com',HUNTER_RADAR_WATCH_ADDRESSES:A+','+B,HUNTER_RADAR_DENY_ADDRESSES:B},
     webSocketFactory:()=>socket,
     fetchImpl:async()=>({ok:true,json:async()=>({result:35000})}),
     now:()=>1700000000000
@@ -112,8 +112,8 @@ test('Real input pipeline deduplicates mainnet stream and targeted-watch events'
   try{
     socket.emit('open',{});
     assert.equal(socket.sent.length,2);
-    assert.equal(socket.sent[0].params[0],'all');
-    assert.deepEqual(socket.sent[1].params[0],{mentions:[A]});
+    assert.deepEqual(socket.sent[0].params[0],{mentions:[A]});
+    assert.deepEqual(socket.sent[1].params[0],{mentions:[B]});
     socket.emit('message',{id:1,result:4});
     socket.emit('message',{id:2,result:5});
     socket.emit('message',null);

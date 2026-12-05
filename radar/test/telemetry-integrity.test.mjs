@@ -16,7 +16,7 @@ function notification() {
 }
 function fixture() {
   const socket = new FakeSocket();
-  const radar = createRadar({env:{},webSocketFactory:()=>socket,
+  const radar = createRadar({env:{HUNTER_RADAR_WATCH_ADDRESSES:'11111111111111111111111111111111'},webSocketFactory:()=>socket,
     fetchImpl:async()=>new Response(null,{status:503})});
   radar.start();
   socket.emit('open',{});

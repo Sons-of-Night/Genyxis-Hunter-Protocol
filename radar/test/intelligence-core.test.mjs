@@ -71,7 +71,7 @@ test('Radar records policy matches and gaps, without claiming complete coverage'
     emit(type,value){this.dispatchEvent(new MessageEvent(type,{data:JSON.stringify(value)}));}
   }
   const socket=new Socket();
-  const radar=createRadar({env:{HUNTER_RADAR_EVIDENCE_PATH:f.config.path,
+  const radar=createRadar({env:{HUNTER_RADAR_WATCH_ADDRESSES:'11111111111111111111111111111111',HUNTER_RADAR_EVIDENCE_PATH:f.config.path,
     HUNTER_RADAR_EVIDENCE_KEY:f.config.key.toString('hex'),HUNTER_RADAR_DENY_ADDRESSES:program},
     now:()=>at,webSocketFactory:()=>socket,fetchImpl:async()=>new Response(null,{status:503})});
   try{

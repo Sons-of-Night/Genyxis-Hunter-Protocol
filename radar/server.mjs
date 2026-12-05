@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Hunter Radar: live, read-only Solana MAINNET security observations.
+ * Hunter Radar: read-only observations of explicitly approved Genyxis assets.
  * No simulated activity, private keys, chain mutations, or interference with Genyxis.
  * Requires Node.js >=22 for built-in WebSocket.
  */
@@ -10,6 +10,7 @@ import { readFile } from 'node:fs/promises';
 import { createSuricataMonitor } from './kali/suricata.mjs';
 import {openEvidence} from './intelligence-core.mjs';
 import {createHunt} from './hunt-engine.mjs';
+import {createCorporateRadar} from './corporate-overwatch.mjs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -82,6 +83,20 @@ export function normalizeObservation(notification, watchedAddress, denySet, now 
   }).filter(Boolean))];
   const matches = invoked.filter(program => denySet.has(program));
   const failed = value.err !== null && value.err !== undefined;
+  // Bound provider error traversal explicitly; JSON.stringify stack limits vary by Node version.
+  if (failed) {
+    const pending = [[value.err, 0]];
+    let count = 0;
+    while (pending.length) {
+      const [item, depth] = pending.pop();
+      if (++count > 4096 || depth > 32) return null;
+      if (item !== null && typeof item === 'object') {
+        const children = Object.values(item);
+        if (children.length + pending.length + count > 4096) return null;
+        for (const child of children) pending.push([child, depth + 1]);
+      }
+    }
+  }
   return {
     signature: value.signature,
     slot: Number.isSafeInteger(result?.context?.slot) ? result.context.slot : null,
@@ -151,7 +166,7 @@ export function createRadar({
     const watched = watchedAddresses.length > 0;
     const alreadyWatched = seenSignatures.get(signature);
     if (alreadyWatched !== undefined) {
-      // A watch subscription may arrive after the chain-wide one.
+      // Another approved-address subscription may report the same transaction.
       if (watched && !alreadyWatched) {
         seenSignatures.set(signature, true);
         totalWatchObserved++;
@@ -193,7 +208,7 @@ export function createRadar({
     }));
   }
   function connect() {
-    if (stopped) return;
+    if (stopped || !watch.length) return;
     pending.clear(); subscriptions.clear(); subscribed = false; connected = false;
     connectionStartedAt = now(); openedAt = null; lastChainAt = null;
     try {
@@ -215,7 +230,6 @@ export function createRadar({
         if (!active() || connected) return;
         connected = true; openedAt = now(); lastError = null;
         try {
-          sendSubscription(socket, 'all'); // Mainnet-wide non-vote transaction logs, subject to provider limits.
           for (const address of watch) sendSubscription(socket, {mentions:[address]}, address);
         } catch { retire('WebSocket subscription send failed'); }
       });
@@ -243,11 +257,14 @@ export function createRadar({
           if (message.error) {
             const reason = message.error.message;
             lastError = 'Subscription rejected: ' + (typeof reason === 'string' ? reason.slice(0, 130) : 'RPC error');
+            retire(lastError);
+            return;
           } else if (Number.isInteger(message.result)) {
+            if (subscriptions.has(message.result)) { retire('Duplicate subscription identifier'); return; }
             subscriptions.set(message.result, pending.get(message.id));
-            if (pending.get(message.id) === null) subscribed = true;
           }
           pending.delete(message.id);
+          subscribed = pending.size === 0 && subscriptions.size === watch.length;
           return;
         }
         if (message.method !== 'logsNotification') return;
@@ -259,7 +276,7 @@ export function createRadar({
           if (!observed) { rejectedMessages++; noteGap('invalid-message'); return; }
           record(observed);
           lastEventAt = observed.time;
-          if (address === null && subscribed) { lastChainAt = observed.time; retryStreak = 0; }
+          if (subscribed) { lastChainAt = observed.time; retryStreak = 0; }
         } catch {
           rejectedMessages++; noteGap('invalid-message');
           lastError = 'Invalid transaction observation';
@@ -277,11 +294,12 @@ export function createRadar({
   function checkFeed() {
     if (stopped || !retireActive) return;
     if (!connected && !fresh(connectionStartedAt,CONNECT_TIMEOUT_MS)) retireActive('WebSocket connection timed out');
-    else if (connected && !subscribed && !fresh(openedAt,SUBSCRIPTION_TIMEOUT_MS)) retireActive('Mainnet subscription timed out');
-    else if (connected && subscribed && !fresh(lastChainAt ?? openedAt,FEED_TIMEOUT_MS)) retireActive('Mainnet observation feed stale');
+    else if (connected && !subscribed && !fresh(openedAt,SUBSCRIPTION_TIMEOUT_MS)) retireActive('Watched-address subscription timed out');
+    // Approved accounts may be quiet indefinitely. Silence is not proof of a
+    // failed socket or complete coverage; retain it without inventing events.
   }
   async function checkRpc() {
-    if (stopped || rpcInFlight) return;
+    if (stopped || !watch.length || rpcInFlight) return;
     const controller = new AbortController(); rpcInFlight = controller;
     const timeout = setTimeout(() => controller.abort(), 4500);
     try {
@@ -321,9 +339,9 @@ export function createRadar({
     const chainFresh = connected && subscribed && fresh(lastChainAt,FEED_TIMEOUT_MS);
     const rpcFresh = rpcOk && fresh(lastRpcSuccessAt,RPC_FRESH_MS);
     const slotAdvancing = rpcFresh && fresh(lastSlotAdvanceAt,RPC_FRESH_MS);
-    const feedStatus = stopped ? 'stopped' : !connected ? 'disconnected' : !subscribed ? 'subscribing' : !chainFresh || !rpcFresh || !slotAdvancing ? 'degraded' : 'live';
+    const feedStatus = stopped ? 'stopped' : !watch.length ? 'not-configured' : !connected ? 'disconnected' : !subscribed ? 'subscribing' : !rpcFresh || !slotAdvancing ? 'degraded' : !chainFresh ? 'awaiting-activity' : 'live';
     return {
-      product:'Huntxr', chain:'Solana', cluster:'mainnet-beta', mode:'REAL MAINNET — READ ONLY',
+      product:'Huntxr', chain:'Solana', cluster:'mainnet-beta', mode:'GENYXIS ASSET WATCH — READ ONLY',
       sourceHost:rpcHost, connected, subscribed, rpcOk, currentSlot, lastRpcAt,
       lastEventAt, lastError, rpcError, gapCount, rejectedMessages,
       feed:{status:feedStatus,chainFresh,rpcFresh,slotAdvancing,lastChainAt,lastRpcSuccessAt,lastSlotAdvanceAt,
@@ -335,7 +353,7 @@ export function createRadar({
         scope:'Session totals for active socket text messages before parsing; final bucket exceeds limit.'
       },
       completeness:'Best-effort live feed. Provider throttling, disconnects and retention limits may omit transactions.',
-      scope:'All non-vote transaction logs received from selected mainnet RPC since process start; only configured policy matches are flagged.',
+      scope:'Only transaction logs mentioning explicitly configured Genyxis wallet/program addresses; no chain-wide subscription. Address ownership requires operator verification.',
       watchCount:watch.length, watchAddresses:watch, denylistSize:deny.size,
       sessionStartedAt:startedAt, hunt:huntEngine.snapshot(), intelligence:evidenceSummary(), kali:kaliSensor.snapshot(), counters:{
         observed:totalObserved, failed:totalFailed, policyMatches:totalPolicyMatches,
@@ -374,14 +392,17 @@ export function createRadar({
 function createLocalAccess(env) {
   const operator = env.HUNTER_RADAR_OPERATOR_TOKEN;
   const viewer = env.HUNTER_RADAR_VIEWER_TOKEN;
+  const investigator = env.HUNTER_RADAR_INVESTIGATOR_TOKEN;
   const valid = value => typeof value === 'string' && /^[0-9a-f]{64}$/.test(value);
   if (!valid(operator) || (viewer !== undefined && (!valid(viewer) || viewer === operator))) {
     throw new Error('Configure a 64-character lowercase hex operator token and, optionally, a distinct viewer token');
   }
+  if(investigator!==undefined&&(!valid(investigator)||investigator===operator||investigator===viewer))throw Error('Invalid distinct investigation credential');
   const digest = value => createHash('sha256').update(value).digest();
   const credential = (role, token) => digest(Buffer.from(role+':'+token,'utf8').toString('base64'));
   const operatorDigest = credential('operator',operator);
   const viewerDigest = viewer === undefined ? null : credential('viewer',viewer);
+  const investigatorDigest=investigator===undefined?null:credential('investigator',investigator);
   return header => {
     if (typeof header !== 'string' || header.length > 256) return null;
     const match = /^Basic ([A-Za-z0-9+/]+={0,2})$/i.exec(header);
@@ -389,13 +410,15 @@ function createLocalAccess(env) {
     const supplied = digest(match[1]);
     const isOperator = timingSafeEqual(operatorDigest,supplied);
     const isViewer = viewerDigest !== null && timingSafeEqual(viewerDigest,supplied);
-    return isOperator ? 'operator' : isViewer ? 'viewer' : null;
+    const isInvestigator=investigatorDigest!==null&&timingSafeEqual(investigatorDigest,supplied);
+    return isOperator ? 'operator' : isViewer ? 'viewer' : isInvestigator?'investigator':null;
   };
 }
 
 export function createServer(radar, {env=process.env}={}) {
   const authorize = createLocalAccess(env);
   const files = {'/':'index.html','/index.html':'index.html','/app.js':'app.js','/styles.css':'styles.css'};
+  let lastInvestigation=0;
   const server = http.createServer(async (req,res) => {
     const security = {
       'Cache-Control':'no-store', 'X-Content-Type-Options':'nosniff',
@@ -421,6 +444,33 @@ export function createServer(radar, {env=process.env}={}) {
       res.writeHead(401,{'WWW-Authenticate':'Basic realm="Huntxr local", charset="UTF-8"','Connection':'close'});
       res.end('Authentication required');return;
     }
+    if(req.method==='POST'&&req.url==='/api/hunt/refresh'){
+      if(!['operator','investigator'].includes(role)||typeof radar.refresh!=='function'){res.writeHead(403);res.end('Investigation unavailable');return;}
+      if(req.headers['content-type']!=='application/json'||req.headers['content-length']!=='2'||req.headers['transfer-encoding']!==undefined){res.writeHead(400);res.end('Exact empty object required');return;}
+      try{
+        const parts=[];let size=0;
+        for await(const chunk of req){size+=chunk.length;if(size>2)throw Error('Body limit');parts.push(chunk);}
+        if(Buffer.concat(parts).toString()!=='{}')throw Error('Exact empty object required');
+        if(Date.now()-lastInvestigation<5000){res.writeHead(429);res.end('Investigation rate limit');return;}
+        lastInvestigation=Date.now();
+        await radar.refresh();
+        res.writeHead(200,{'Content-Type':'application/json; charset=utf-8'});res.end(JSON.stringify(radar.snapshot()));
+      }catch{if(!res.destroyed){res.writeHead(503);res.end('Investigation unavailable');}}
+      return;
+    }
+    if(req.method==='POST'&&req.url==='/api/hunt/review'){
+      if(!['operator','investigator'].includes(role)||typeof radar.review!=='function'){res.writeHead(403);res.end('Case review unavailable');return;}
+      if(req.headers['content-type']!=='application/json'||req.headers['transfer-encoding']!==undefined||!/^([1-9][0-9]{0,3})$/.test(req.headers['content-length']??'')||Number(req.headers['content-length'])>512){res.writeHead(400);res.end('Invalid review body');return;}
+      try{
+        const chunks=[];let size=0;
+        for await(const chunk of req){size+=chunk.length;if(size>512)throw Error('Body limit');chunks.push(chunk);}
+        const d=JSON.parse(Buffer.concat(chunks).toString());
+        const result=radar.review(d);
+        res.writeHead(200,{'Content-Type':'application/json; charset=utf-8'});res.end(JSON.stringify(result));
+      }catch{if(!res.destroyed){res.writeHead(409);res.end('Review refused; refresh current evidence');}}
+      return;
+    }
+    if(role==='investigator'){res.writeHead(403);res.end('Investigation-only credential');return;}
     if (req.method === 'POST' && url.pathname === '/api/assess' && role !== 'operator') {
       res.writeHead(403,{'Connection':'close'});res.end('Operator permission required');return;
     }
@@ -456,6 +506,7 @@ export function createServer(radar, {env=process.env}={}) {
       return;
     }
     if (req.method !== 'GET') {res.writeHead(405);res.end('Method not allowed');return;}
+    if(typeof radar.review==='function'&&(url.pathname==='/'||url.pathname==='/index.html')){res.writeHead(303,{'Location':'http://127.0.0.1:8768/#huntxr'});res.end();return;}
     const name = files[url.pathname];
     if (!name) {res.writeHead(404);res.end('Not found');return;}
     try {
@@ -471,11 +522,11 @@ export function createServer(radar, {env=process.env}={}) {
   return server;
 }
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
-  const radar = createRadar();
+  const radar = createCorporateRadar();
   const port = Number(process.env.HUNTER_RADAR_PORT || '4190');
   if (!Number.isInteger(port) || port < 1024 || port > 65535) throw new Error('Invalid HUNTER_RADAR_PORT');
   const server = createServer(radar);
-  server.listen(port,'127.0.0.1',()=>console.log('Hunter Radar listening at http://127.0.0.1:'+port+' — Solana mainnet, real observations only'));
+  server.listen(port,'127.0.0.1',()=>console.log('Hunter Radar listening at http://127.0.0.1:'+port+' — Genyxis scoped corporate overwatch'));
   radar.start();
   const shutdown=()=>{radar.stop();server.close();};
   process.on('SIGINT',shutdown);process.on('SIGTERM',shutdown);

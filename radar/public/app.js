@@ -110,11 +110,13 @@ function renderKali(snapshot){
 function render(snapshot) {
   const connected=snapshot.feed?.status==='live';
   const degraded=snapshot.feed?.status==='degraded';
+  const waiting=snapshot.feed?.status==='awaiting-activity';
+  const unconfigured=snapshot.feed?.status==='not-configured';
   const status=byId('liveStatus');
-  status.textContent=connected?'LIVE FEED':degraded?'DEGRADED':snapshot.connected?'SUBSCRIBING':'DISCONNECTED';
+  status.textContent=unconfigured?'NO APPROVED ADDRESSES':waiting?'AWAITING ASSET ACTIVITY':connected?'LIVE ASSET FEED':degraded?'DEGRADED':snapshot.connected?'SUBSCRIBING':'DISCONNECTED';
   status.className='status '+(connected?'':snapshot.connected?'muted':'bad');
   byId('sideDot').className='dot '+(connected?'on':'off');
-  text('sideState',connected?'MAINNET FEED CONNECTED':'MAINNET FEED NOT READY');
+  text('sideState',unconfigured?'ASSET WATCH NOT CONFIGURED':waiting?'WATCHING APPROVED ADDRESSES':connected?'GENYXIS ASSET FEED CONNECTED':'ASSET FEED NOT READY');
   text('rpcStatus',snapshot.feed?.rpcFresh?'RPC • SLOT '+formatter.format(snapshot.currentSlot):'RPC unavailable');
   text('lastReceived',timeAgo(snapshot.lastEventAt));
   renderKali(snapshot);
@@ -129,19 +131,20 @@ function render(snapshot) {
   text('mWatched',formatter.format(snapshot.counters.watchObserved));
   text('mMatches',formatter.format(snapshot.counters.policyMatches));
   text('mDenied',formatter.format(snapshot.counters.denyRecommendations));
-  text('sStream',connected?'Connected':'Not connected');
+  text('sStream',unconfigured?'Not configured':waiting?'Awaiting activity':connected?'Receiving asset events':'Not ready');
   text('sWatch',snapshot.watchCount ? snapshot.watchCount+' address'+(snapshot.watchCount===1?'':'es') : 'Unconfigured');
   text('sPolicy',snapshot.denylistSize ? snapshot.denylistSize+' entry'+(snapshot.denylistSize===1?'':'ies') : 'Unconfigured');
   text('sAssessment','Local API active');
-  text('sceneBadge',connected?'LIVE MAINNET':degraded?'DEGRADED FEED':snapshot.connected?'SUBSCRIBING':'NO LIVE FEED');
+  text('sceneBadge',unconfigured?'NO APPROVED ADDRESSES':waiting?'AWAITING ASSET ACTIVITY':connected?'LIVE ASSET WATCH':degraded?'DEGRADED FEED':snapshot.connected?'SUBSCRIBING':'NO LIVE FEED');
   text('feedCount',snapshot.events.length+' recent');
   text('coverage','Session started '+new Date(snapshot.sessionStartedAt).toLocaleTimeString()+' • Coverage gaps: '+snapshot.gapCount);
   const warnings=[];
   if(snapshot.intelligence?.status==='failed') warnings.push('Durable evidence recording FAILED. Do not rely on this session as a complete incident record.');
   else if(snapshot.intelligence?.status!=='recording') warnings.push('Durable evidence archive is not active.');
-  if(!connected) warnings.push('Live mainnet feed is not verified current. No protection or full coverage can be claimed.');
-  if(snapshot.feed && !snapshot.feed.chainFresh) warnings.push('Current connection has no recent chain-wide observation.');
-  if(snapshot.feed && !snapshot.feed.slotAdvancing) warnings.push('Recent RPC slot advancement has not been verified.');
+  if(unconfigured) warnings.push('No approved Genyxis wallet/program addresses configured. Chain monitoring is idle; configure verified company assets to begin.');
+  else if(waiting) warnings.push('Approved-address subscriptions acknowledged; no recent asset activity. Silence does not establish complete coverage or safety.');
+  else if(!connected) warnings.push('Asset feed is not verified current. No protection or full coverage can be claimed.');
+  if(!unconfigured && snapshot.feed && !snapshot.feed.slotAdvancing) warnings.push('Recent RPC slot advancement has not been verified.');
   if(snapshot.lastError)warnings.push(snapshot.lastError);
   if(snapshot.rpcError)warnings.push('RPC health: '+snapshot.rpcError);
   if(snapshot.gapCount)warnings.push(snapshot.gapCount+' potential coverage gap(s) since startup; missing transactions were not recovered.');
@@ -150,9 +153,9 @@ function render(snapshot) {
   const warning=byId('warning');
   warning.hidden=warnings.length===0;
   warning.textContent=warnings.join(' • ');
-  renderList('overviewFeed',snapshot.events.slice(0,7),'Waiting for genuine Solana mainnet events…');
+  renderList('overviewFeed',snapshot.events.slice(0,7),'No Genyxis asset events received.');
   renderList('fullFeed',(viewingFindings ? snapshot.events.filter(e=>e.policyMatches.length):snapshot.events),
-    viewingFindings?'No configured policy matches received.':'Waiting for genuine Solana mainnet events…');
+    viewingFindings?'No configured policy matches received.':'No Genyxis asset events received.');
   renderChart(snapshot.buckets);
   text('watchCount',snapshot.watchCount+' configured');
   const wl=byId('watchedAddresses');wl.replaceChildren();

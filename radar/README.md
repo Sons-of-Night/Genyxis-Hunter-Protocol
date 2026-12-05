@@ -1,4 +1,10 @@
-# Hunter Radar — Solana Mainnet Security Operations
+# Huntxr — Genyxis Corporate Overwatch
+
+The installed entry point now starts `createCorporateRadar`: fixed, read-only Genyxis Fresh-V2 identity-program and node probes, host listener observations, existing package-advisory inventory, configured file baselines and a private case-review archive. It validates the pinned local genesis before reading up to 50 identity-program signatures. It makes no chain-wide subscription, starts no validator or node, and executes no remediation. Offline components are reported as limited coverage.
+
+The original `createRadar` API remains for compatibility and regression tests, with its corrected approved-address-only subscription behavior. Its separate chain configuration below does not select the Corporate Overwatch production scope.
+
+The Console provides authenticated investigation refresh and revision-checked case review. Marking remediation as reported does not certify that a vulnerability is fixed. The existing vulnerability assessment remains independent of validator availability; partial runtime coverage and unknown associations are displayed separately. The original mainnet dashboard redirects to the canonical local Console when Corporate Overwatch is active. Historical evidence archives are preserved, separate from the new private case store.
 
 **Status:** Working mainnet telemetry foundation (development), not an audited or commercially ready security service. No fake transactions or threats.
 
@@ -6,7 +12,8 @@ Hunter Radar is a separate Solana security dashboard in Genyxis Hunter Protocol.
 
 ## Real capabilities
 
-- Subscribes to Solana MAINNET non-vote transaction logs using RPC logsSubscribe with the all filter, plus optional targeted subscriptions for up to 12 public wallet/program addresses.
+- Subscribes only to logs mentioning up to 12 explicitly approved Genyxis public wallet/program addresses. No chain-wide subscription is opened. Operators must verify asset ownership before configuring addresses.
+- With no addresses configured, chain WebSocket and RPC polling remain idle. Independent configured vulnerability and file-integrity checks can still run. Quiet acknowledged subscriptions report `awaiting-activity`, not failed coverage or invented activity. All watched subscriptions must be acknowledged; recent asset observations and advancing RPC slots are required for `live` status.
 - Receives successful and failed transaction observations and actual program invocation IDs from blockchain logs. Failed does not mean malicious.
 - Identifies observed invocations of programs included in an OPERATOR-CONFIGURED denylist. No external verified threat feed is installed yet.
 - Offers a pre-sign policy-check HTTP API; applications may integrate and enforce a deny decision for their own users. This cannot block Solana-wide transactions.
@@ -25,7 +32,7 @@ Node.js 22.13 or later required. From the repository root:
     export HUNTER_RADAR_RPC_HTTP='https://api.mainnet.solana.com'
     export HUNTER_RADAR_RPC_WS='wss://api.mainnet.solana.com'
 
-    # Optional: comma-separated Solana PUBLIC addresses only.
+    # Required for chain monitoring: verified Genyxis PUBLIC addresses only.
     export HUNTER_RADAR_WATCH_ADDRESSES=''
     export HUNTER_RADAR_DENY_ADDRESSES=''
 
@@ -33,7 +40,13 @@ Node.js 22.13 or later required. From the repository root:
 
 Open http://127.0.0.1:4190 from the host computer. Radar binds only to 127.0.0.1 and uses port 4190.
 
-The public Solana endpoints may reject or throttle high-volume stream requests; for sustained commercial use, configure a paid mainnet-capable RPC provider. Errors or unavailable coverage are displayed as such, never replaced by simulated data.
+## Monitoring during a Genyxis outage
+
+The host security monitor must remain available while the validator is stopped. Its service can retain startup ordering after the validator, but must not require or stop with the validator. On the inspected host the Hunter-only `Requisite` and `PartOf` relationships were removed with the original unit preserved; validator guards, ledger, database and node services were unchanged. No new automatic startup target was enabled.
+
+The Console also reads the existing private `genyxis-security-intelligence/1` assessment to show pending package/CVE review candidates. That assessment is separate from approved Hunter CVEs and current process coverage. Expired or invalid reports do not expose actionable candidate lists. It does not approve CVEs or execute defensive actions.
+
+The configured provider may reject or throttle subscriptions. A quiet socket cannot establish complete coverage; explicit connection failures and subscription deadlines still trigger recovery. Errors or unavailable coverage are displayed without substitute data.
 
 ## Local operator authentication
 

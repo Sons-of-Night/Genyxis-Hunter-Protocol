@@ -108,5 +108,11 @@ export function createHunt({env=process.env,now=Date.now,fetchImpl=fetch}={}){
   }
   function start(){if(!enabled||running)return;running=true;void refresh();void hunt();feedTimer=setInterval(()=>void refresh(),POLL);huntTimer=setInterval(()=>void hunt(),HUNT);}
   function stop(){running=false;if(feedTimer)clearInterval(feedTimer);if(huntTimer)clearInterval(huntTimer);controller?.abort();}
-  return {start,stop,snapshot,refresh,hunt};
+  function matchCves(values){
+    const fresh=running&&feedAt!==null&&now()>=feedAt&&now()-feedAt<FRESH&&!feedError;
+    if(!fresh)return null;
+    if(!Array.isArray(values)||values.length>100000||values.some(x=>typeof x!=='string'||!CVE.test(x)))throw Error('invalid CVE candidates');
+    return new Set(values.filter(x=>feed.ids.has(x)));
+  }
+  return {start,stop,snapshot,refresh,hunt,matchCves};
 }
