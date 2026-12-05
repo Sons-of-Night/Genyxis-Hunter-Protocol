@@ -25,7 +25,7 @@ class FakeSocket extends EventTarget {
 }
 function fixture() {
   const socket=new FakeSocket();
-  const radar=createRadar({env:{},webSocketFactory:()=>socket,fetchImpl:async()=>new Response(null,{status:503})});
+  const radar=createRadar({env:{HUNTER_RADAR_WATCH_ADDRESSES:'11111111111111111111111111111111'},webSocketFactory:()=>socket,fetchImpl:async()=>new Response(null,{status:503})});
   radar.start();
   socket.dispatchEvent(new Event('open'));
   socket.frame(JSON.stringify({id:1,result:4}));

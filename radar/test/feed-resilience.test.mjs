@@ -10,7 +10,7 @@ class Socket extends EventTarget {
 function fixture(t,watch=false){
   let time=1700000000000,slot=100;
   const socket=new Socket();
-  const radar=createRadar({env:watch?{HUNTER_RADAR_WATCH_ADDRESSES:'11111111111111111111111111111111'}:{},
+  const radar=createRadar({env:{HUNTER_RADAR_WATCH_ADDRESSES:'11111111111111111111111111111111'},
     now:()=>time,webSocketFactory:()=>socket,
     fetchImpl:async()=>({ok:true,json:async()=>({result:slot})})});
   t.after(()=>radar.stop());
@@ -28,15 +28,16 @@ test('Connection and subscription deadlines retire unresponsive sockets',t=>{
   const b=fixture(t);b.open();b.advance(15000);b.radar.checkFeed();
   assert.equal(b.socket.closed,1);assert.match(b.radar.snapshot().lastError,/subscription timed out/);
 });
-test('Targeted observations cannot substitute for chain-wide freshness',t=>{
+test('Quiet watched accounts retain subscriptions without claiming live observations',t=>{
   const f=fixture(t,true);f.open();
   f.socket.emit('message',{id:1,result:4});
   f.socket.emit('message',{id:2,result:5});
-  f.advance(29000);f.socket.emit('message',observation(5));
+  f.advance(29000);f.socket.emit('message',observation(5)); // Unacknowledged subscription is ignored.
   assert.equal(f.radar.snapshot().feed.chainFresh,false);
   f.advance(1000);f.radar.checkFeed();
-  assert.equal(f.socket.closed,1);
-  assert.match(f.radar.snapshot().lastError,/feed stale/);
+  assert.equal(f.socket.closed,0);
+  assert.equal(f.radar.snapshot().counters.observed,0);
+  assert.equal(f.radar.snapshot().feed.status,'degraded');
 });
 test('Live status requires recent chain data and advancing RPC slots',async t=>{
   const f=fixture(t);f.open();f.socket.emit('message',{id:1,result:4});
@@ -46,8 +47,10 @@ test('Live status requires recent chain data and advancing RPC slots',async t=>{
   f.setSlot(101);await f.radar.checkRpc();
   assert.equal(f.radar.snapshot().feed.status,'live');
   f.advance(30000);
-  assert.equal(f.radar.snapshot().feed.status,'degraded');
+  assert.equal(f.radar.snapshot().feed.status,'awaiting-activity');
   f.radar.checkFeed();
+  assert.equal(f.radar.snapshot().feed.status,'awaiting-activity');
+  f.socket.emit('close',{});
   assert.equal(f.radar.snapshot().feed.status,'disconnected');
   f.socket.emit('message',observation());
   assert.equal(f.radar.snapshot().feed.chainFresh,false);
@@ -57,7 +60,7 @@ test('Regressing RPC slots invalidate health and shutdown ignores late results',
   f.setSlot(99);await f.radar.checkRpc();
   assert.equal(f.radar.snapshot().feed.rpcFresh,false);
   const socket=new Socket();let resolveFetch;
-  const radar=createRadar({env:{},webSocketFactory:()=>socket,
+  const radar=createRadar({env:{HUNTER_RADAR_WATCH_ADDRESSES:'11111111111111111111111111111111'},webSocketFactory:()=>socket,
     fetchImpl:()=>new Promise(resolve=>{resolveFetch=resolve;})});
   t.after(()=>radar.stop());
   radar.start();radar.stop();
